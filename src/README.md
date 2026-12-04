@@ -1,13 +1,13 @@
-# ScoutBoost: source
+# ScoutBoost
 
 UE4SS mod for DRAGON QUEST MONSTERS: The Withered World (UE5, PC/Steam) that makes every
 scoutable enemy a guaranteed (100%) scout.
 
-- `ScoutBoost/`: the mod as shipped (`Scripts/main.lua`, `native/ScoutBoostNative.dll` + its
+- "ScoutBoost": the mod as shipped, with (`Scripts/main.lua`, `native/ScoutBoostNative.dll` + its
   C source, `enabled.txt`, player `README.txt`).
 
 ## How it works
-- Each enemy's scout chance starts from `scout_factor` in
+- Each enemy's scout chance starts from "scout_factor" in
   `/Game/DataTable/Parameter/Battle/Enemy/DT_BattleEnemy` (row struct `BattleEnemyParameterRawData`).
   Normal values are 8-50; 0 means the enemy can't be scouted.
 - The game copies that table into native memory early on and never reads the `UDataTable`
