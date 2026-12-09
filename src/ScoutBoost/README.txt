@@ -1,4 +1,4 @@
-SCOUTBOOST  v1.0.0
+SCOUTBOOST  v1.0.3
 for DRAGON QUEST MONSTERS: The Withered World (PC / Steam)
 
 Every enemy that can be scouted becomes a guaranteed (100%) scout in battle.
@@ -21,6 +21,8 @@ INSTALLATION
 
 KEYS / SETTINGS
   F4  toggle the boost on/off (original values are restored when off)
+      shows "Scout Boost: ON (100%)" / "Scout Boost: OFF" in the top-left corner for 3 seconds
+      (set SHOW_TEXT = false at the top of Scripts\main.lua to turn the text off)
   ue4ss\ScoutBoost.ini   enabled=1, value=1000 (scout value applied; normal enemies use 8-50)
 
 HOW IT WORKS
@@ -34,6 +36,9 @@ NOTES
 - Single-player only. Leave it off for online play.
 - Some antivirus tools flag unknown DLLs that edit a game's memory. The full source is included.
 - Pairs well with Enemy HP Display (shows exact enemy HP), but works on its own.
+
+CHANGES
+  1.0.3  F4 now shows the new state on screen. Fixed a crash when reloading mods with Ctrl+R.
 
 UNINSTALL
 Delete ...\Win64\ue4ss\Mods\ScoutBoost and ue4ss\ScoutBoost*.txt / .ini / .log.

@@ -13,7 +13,7 @@ Makes every scoutable enemy a guaranteed (100%) scout. Enemies the game never le
 ## Keybindings
 | Key | Action |
 |---|---|
-| F4 | Toggle the boost on / off |
+| F4 | Toggle the boost on / off (the new state shows in the top-left corner for 3 seconds) |
 
 Settings: `ue4ss\ScoutBoost.ini` (`enabled=1`, `value=1000`).
 

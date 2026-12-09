@@ -211,7 +211,7 @@ static int maintain(int enabled, int32_t value) {   // returns rows dropped
 static DWORD WINAPI worker(LPVOID unused) {
     (void)unused;
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-    sblog("ScoutBoostNative started (v1.0.2)");
+    sblog("ScoutBoostNative started (v1.0.3)");
     DWORD lastScan = 0; int prevEnabled = -1; int32_t prevValue = 0;
     for (;;) {
         int enabled; int32_t value;
@@ -241,6 +241,11 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved) {
     (void)reserved;
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(inst);
+        // v1.0.3: pin this DLL so it can never be unloaded. UE4SS closes the Lua state on a mod reload
+        // (Ctrl+R) and Lua then FreeLibrary()s everything package.loadlib opened, which pulled the code
+        // out from under the running worker thread and crashed the game.
+        HMODULE self;
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCWSTR)(void *)&DllMain, &self);
         // dll lives in ue4ss\Mods\ScoutBoost\native\ -> files go in ue4ss\ (three levels up)
         wchar_t path[MAX_PATH]; GetModuleFileNameW(inst, path, MAX_PATH);
         for (wchar_t *c = path; *c; c++) if (*c == L'/') *c = L'\\';   // Lua may load us with forward slashes

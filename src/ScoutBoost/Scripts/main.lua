@@ -1,4 +1,4 @@
--- ScoutBoost v1.0.0 for DRAGON QUEST MONSTERS: The Withered World (PC / Steam)
+-- ScoutBoost v1.0.3 for DRAGON QUEST MONSTERS: The Withered World (PC / Steam)
 -- Makes every scoutable enemy a guaranteed (100%) scout in battle.
 --
 -- How it works: the game copies its enemy table (DT_BattleEnemy) into native memory, where each
@@ -8,11 +8,13 @@
 -- Enemies that can't be scouted (scout_factor 0: arena, story/event fights, some bosses) are left alone.
 --
 -- Key: F4 toggles the boost on/off (original values are restored when off).
+--      The new state is shown in the top-left corner for 3 seconds (SHOW_TEXT below).
 -- Settings: ue4ss\ScoutBoost.ini  (enabled=1, value=1000). Log: ue4ss\ScoutBoost_native.log
 
 local CONFIG = {
     VALUE = 1000,          -- scout_factor to apply. Normal values are 8-50; 1000 gave a 100% scout in testing.
     TOGGLE_KEY = Key.F4,
+    SHOW_TEXT = true,      -- show "Scout Boost: ON/OFF" in the top-left corner when toggled
 }
 
 local DT_PATH   = "/Game/DataTable/Parameter/Battle/Enemy/DT_BattleEnemy.DT_BattleEnemy"
@@ -87,10 +89,100 @@ local function tryExport()
 end
 ExecuteInGameThreadWithDelay(3000, tryExport)
 
+-- ---------------------------------------------------------------- on-screen text
+-- A tiny UserWidget (canvas + one TextBlock) added to the viewport. It borrows the font of one of
+-- the game's own text blocks so it renders in the same font. Shown for 3 s, then fades out.
+local OSD_NAME, OSD_HOLD_MS, OSD_FADE_MS, OSD_STEP_MS = "ScoutBoostOSD", 3000, 600, 50
+local osd = { widget = nil, text = nil, gen = 0 }
+local VIS_HIDDEN, VIS_HIT_TEST_INVISIBLE = 2, 3
+
+local function valid(o) return o ~= nil and pcall(function() return o:IsValid() end) and o:IsValid() end
+
+local function borrowFont(tb)
+    local src
+    for _, t in ipairs(FindAllOf("TextBlock") or {}) do
+        local ok, good = pcall(function()
+            return t:GetFName():ToString() ~= "OSDText" and t.Font.FontObject ~= nil and t.Font.FontObject:IsValid()
+        end)
+        if ok and good then src = t; break end
+    end
+    if src then
+        pcall(function() tb:SetFont(src.Font) end)
+        pcall(function() tb.Font.FontObject = src.Font.FontObject end)
+        pcall(function() tb.Font.TypefaceFontName = src.Font.TypefaceFontName end)
+    end
+    pcall(function() tb.Font.Size = 26 end)
+end
+
+local osdCount = 0
+local function removeOldOsd()   -- overlays left over from before a mod reload
+    for _, old in ipairs(FindAllOf("UserWidget") or {}) do
+        pcall(function()
+            if old:GetFName():ToString():find(OSD_NAME, 1, true) == 1 then old:RemoveFromParent() end
+        end)
+    end
+end
+ExecuteInGameThread(function() pcall(removeOldOsd) end)
+
+local function createOsd()
+    removeOldOsd()
+    local gi = FindFirstOf("GameInstance")
+    if not valid(gi) then return false end
+    osdCount = osdCount + 1
+    local unique = string.format("%s_%d_%d", OSD_NAME, os.time(), osdCount)   -- never reuse a name
+    local w = StaticConstructObject(StaticFindObject("/Script/UMG.UserWidget"), gi, FName(unique))
+    if not valid(w) then return false end
+    local tree = StaticConstructObject(StaticFindObject("/Script/UMG.WidgetTree"), w, FName("WidgetTree"))
+    w.WidgetTree = tree
+    local canvas = StaticConstructObject(StaticFindObject("/Script/UMG.CanvasPanel"), tree, FName("OSDCanvas"))
+    tree.RootWidget = canvas
+    local tb = StaticConstructObject(StaticFindObject("/Script/UMG.TextBlock"), tree, FName("OSDText"))
+    borrowFont(tb)
+    pcall(function() tb:SetColorAndOpacity({ SpecifiedColor = { R = 1, G = 1, B = 1, A = 1 }, ColorUseRule = 0 }) end)
+    pcall(function() tb:SetShadowOffset({ X = 2, Y = 2 }) end)
+    pcall(function() tb:SetShadowColorAndOpacity({ R = 0, G = 0, B = 0, A = 0.85 }) end)
+    local slot = canvas:AddChildToCanvas(tb)
+    pcall(function() slot:SetAutoSize(true) end)
+    pcall(function() slot:SetPosition({ X = 40, Y = 70 }) end)   -- just below DQMWWExpBooster's text
+    pcall(function() w:SetVisibility(VIS_HIDDEN) end)
+    osd.widget, osd.text = w, tb
+    return true
+end
+
+local function showOsd(message)
+    if not CONFIG.SHOW_TEXT then return end
+    ExecuteInGameThread(function()
+        local ok, err = pcall(function()
+            if not (valid(osd.widget) and valid(osd.text)) then
+                if not createOsd() then return end
+            end
+            local w = osd.widget
+            if not w:IsInViewport() then w:AddToViewport(10000) end   -- re-add after map changes
+            osd.text:SetText(FText(message))
+            w:SetRenderOpacity(1.0)
+            w:SetVisibility(VIS_HIT_TEST_INVISIBLE)   -- visible, never takes mouse/keyboard input
+            osd.gen = osd.gen + 1
+            local gen, elapsed = osd.gen, 0
+            -- LoopInGameThreadWithDelay is cancelled automatically when the mod reloads
+            LoopInGameThreadWithDelay(OSD_STEP_MS, function()
+                if gen ~= osd.gen or not valid(w) then return true end   -- a newer message took over
+                elapsed = elapsed + OSD_STEP_MS
+                if elapsed <= OSD_HOLD_MS then return false end
+                local a = 1 - (elapsed - OSD_HOLD_MS) / OSD_FADE_MS
+                if a <= 0 then w:SetVisibility(VIS_HIDDEN); return true end
+                w:SetRenderOpacity(a)
+                return false
+            end)
+        end)
+        if not ok then log("on-screen text failed: " .. tostring(err)) end
+    end)
+end
+
 RegisterKeyBind(CONFIG.TOGGLE_KEY, function()
     enabled = not enabled
     writeIni(enabled, value)
     log("scout boost " .. (enabled and "ON" or "OFF") .. " (takes effect within ~2 s)")
+    showOsd(enabled and "Scout Boost: ON (100%)" or "Scout Boost: OFF")
 end)
 
 log(string.format("loaded. Scout boost is %s (value %d). F4 toggles.", enabled and "ON" or "OFF", value))
