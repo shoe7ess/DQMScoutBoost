@@ -29,6 +29,12 @@ scoutable enemy a guaranteed (100%) scout.
   `ue4ss/ScoutBoost_ranks.txt`; the DLL finds them in memory in any order (the native layout may
   differ), requires most ranks in one allocation with the same layout, and raises the two Scout
   Run values to the configured value.
+- v1.0.5: the Scout Run doesn't read that table directly. Each spawned monster gets its own copy of
+  its rank's row (same four consecutive ints, exact table order), and the gauge's base chance is
+  `normal` (or `vip`) as a percentage. The Lua half writes `ue4ss/ScoutBoost_scoutrun.txt` = 1 while a
+  `FieldProcess_Safari` (or `SafariRankedEffect`) instance exists; only then does the DLL search
+  small private memory blocks for those exact rows and set both values to 100. Blocks that held
+  rows are re-read every second, with a full sweep about every 6 s, so new spawns are caught quickly.
 - The DLL pins itself (`GetModuleHandleEx` with `GET_MODULE_HANDLE_EX_FLAG_PIN`): UE4SS closes the
   Lua state on Ctrl+R and Lua would otherwise unload the DLL under its running thread (crash).
 - All file paths use wide (Unicode) APIs: the default install folder is

@@ -1,4 +1,4 @@
--- ScoutBoost v1.0.4 for DRAGON QUEST MONSTERS: The Withered World (PC / Steam)
+-- ScoutBoost v1.0.5 for DRAGON QUEST MONSTERS: The Withered World (PC / Steam)
 -- Makes every scoutable enemy a guaranteed (100%) scout in battle.
 --
 -- How it works: the game copies its enemy table (DT_BattleEnemy) into native memory, where each
@@ -8,6 +8,9 @@
 -- Enemies that can't be scouted (scout_factor 0: arena, story/event fights, some bosses) are left alone.
 -- v1.0.4: also the Scout Run (DLC). It uses its own per-rank scout values (DT_DLCMonsterRankScout,
 -- normal and VIP card), which are exported to ue4ss\ScoutBoost_ranks.txt and raised the same way.
+-- v1.0.5: the Scout Run reads a per-monster copy of those values. While a Scout Run is active (the
+-- game's Safari field mode exists), ue4ss\ScoutBoost_scoutrun.txt says 1 and the helper raises those
+-- copies to 100%.
 --
 -- Key: F4 toggles the boost on/off (original values are restored when off).
 --      The new state is shown in the top-left corner for 3 seconds (SHOW_TEXT below).
@@ -22,6 +25,7 @@ local CONFIG = {
 local DT_PATH   = "/Game/DataTable/Parameter/Battle/Enemy/DT_BattleEnemy.DT_BattleEnemy"
 local DT_RANKS  = "/Game/DataTable/Parameter/DLC/DT_DLCMonsterRankScout.DT_DLCMonsterRankScout"
 local RANKS_FILE = "ue4ss/ScoutBoost_ranks.txt"
+local SCOUTRUN_FILE = "ue4ss/ScoutBoost_scoutrun.txt"
 -- Files live in the ue4ss folder, NOT in this mod folder (writing inside a mod folder can trigger
 -- UE4SS auto-reload mid-run, which crashes this game).
 local ROWS_FILE = "ue4ss/ScoutBoost_rows.txt"
@@ -123,6 +127,32 @@ local function tryExport()
     ExecuteInGameThreadWithDelay(5000, tryExport)
 end
 ExecuteInGameThreadWithDelay(3000, tryExport)
+
+
+-- Scout Run detection (v1.0.5): the game's Safari field mode object only exists inside a Scout Run
+local scoutRun = nil
+local function isRealInstance(o)
+    if not o then return false end
+    local ok, res = pcall(function() return o:IsValid() and not o:GetFName():ToString():find("^Default__") end)
+    return ok and res
+end
+local function checkScoutRun()
+    local inRun = false
+    pcall(function() inRun = isRealInstance(FindFirstOf("FieldProcess_Safari")) end)
+    if not inRun then
+        pcall(function()
+            for _, e in ipairs(FindAllOf("SafariRankedEffect") or {}) do if isRealInstance(e) then inRun = true; break end end
+        end)
+    end
+    if inRun ~= scoutRun then
+        scoutRun = inRun
+        local f = io.open(SCOUTRUN_FILE, "w"); if f then f:write(inRun and "1\n" or "0\n"); f:close() end
+        log("Scout Run " .. (inRun and "detected" or "not active"))
+    end
+end
+if LoopInGameThreadWithDelay then
+    LoopInGameThreadWithDelay(2000, function() pcall(checkScoutRun); return false end)   -- cancelled on mod reload
+end
 
 -- ---------------------------------------------------------------- on-screen text
 -- A tiny UserWidget (canvas + one TextBlock) added to the viewport. It borrows the font of one of

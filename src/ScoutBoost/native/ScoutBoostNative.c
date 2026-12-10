@@ -22,6 +22,11 @@
 // per-rank table (DT_DLCMonsterRankScout: safari_park_normal_scout_value / _vip_scout_value, 5-20).
 // Its native copy is found the same way: each rank's four numbers next to each other (any order),
 // many ranks in one memory block with the same layout. The two Scout Run values are raised.
+//
+// v1.0.5: the Scout Run actually reads a per-monster copy of its rank's row (getup, scout, normal,
+// vip as four consecutive int32, found with Cheat Engine). While the Lua half reports that a Scout Run
+// is active (ue4ss\ScoutBoost_scoutrun.txt = 1), those lone rows are found and both Scout Run values
+// set to 100 (they are percentages: 100 = guaranteed). Outside the Scout Run they are never touched.
 //   ScoutBoost_native.log   what this DLL did
 
 #include <windows.h>
@@ -53,6 +58,13 @@ typedef struct { uintptr_t addr; int32_t orig[4]; int mask; } RankPatch;   // or
 static Rank g_ranks[32]; static int g_nranks;
 static FILETIME g_ranksTime;
 static RankPatch g_rp[64]; static int g_nrp;
+
+// ---- v1.0.5: per-monster rank rows during a Scout Run ----
+#define SR_VALUE 100
+#define SR_MAX_REGION (8u << 20)
+typedef struct { uintptr_t addr; int32_t orig[4]; } LonePatch;   // orig encoded
+static LonePatch g_lp[512]; static int g_nlp;
+static uintptr_t g_srhot[64]; static int g_nsrhot;
 
 static void sblog(const char *fmt, ...) {
     wchar_t path[MAX_PATH]; _snwprintf(path, MAX_PATH, L"%lsScoutBoost_native.log", g_dir);
@@ -330,11 +342,108 @@ static int maintain_ranks(int enabled, int32_t value) {
     return dropped;
 }
 
+
+static int in_scout_run(void) {
+    wchar_t path[MAX_PATH]; _snwprintf(path, MAX_PATH, L"%lsScoutBoost_scoutrun.txt", g_dir);
+    FILE *f = _wfopen(path, L"r"); if (!f) return 0;
+    int c = fgetc(f); fclose(f);
+    return c == '1';
+}
+
+static int lp_known(uintptr_t a) {
+    for (int i = 0; i < g_nlp; i++) if (g_lp[i].addr == a) return 1;
+    return 0;
+}
+static void srhot_add(uintptr_t b) {
+    for (int i = 0; i < g_nsrhot; i++) if (g_srhot[i] == b) return;
+    if (g_nsrhot < 64) g_srhot[g_nsrhot++] = b;
+}
+
+// rows in exact table order: getup, scout, normal, vip
+static int exact_rank(const int32_t *v) {
+    for (int r = 0; r < g_nranks; r++) if (!memcmp(v, g_ranks[r].v, 16)) return r;
+    return -1;
+}
+
+static void lone_region(unsigned char *buf, uintptr_t st, uintptr_t en, uintptr_t base, int enabled, int *added) {
+    for (uintptr_t p = st; p < en; p += CHUNK) {
+        SIZE_T n = (en - p) > CHUNK + 12 ? CHUNK + 12 : (SIZE_T)(en - p);
+        if (n < 16 || !rd(p, buf, n)) continue;
+        SIZE_T lim = n - 16 < CHUNK ? n - 16 : CHUNK - 4;
+        for (SIZE_T i = 0; i <= lim; i += 4) {
+            int32_t *v = (int32_t *)(buf + i);
+            if ((uint32_t)(v[2] - 1) >= 200 || (uint32_t)(v[3] - 1) >= 200) continue;
+            if (exact_rank(v) < 0) continue;
+            uintptr_t a = p + i;
+            srhot_add(base);
+            if (lp_known(a) || g_nlp >= 512) continue;
+            int32_t real[4]; memcpy(real, v, 16);
+            if (enabled && !(wr32(a + 8, SR_VALUE) && wr32(a + 12, SR_VALUE))) continue;
+            LonePatch *lp = &g_lp[g_nlp++];
+            lp->addr = a; for (int k = 0; k < 4; k++) lp->orig[k] = ENC(real[k]);
+            (*added)++;
+        }
+    }
+}
+
+static int lone_usable(const MEMORY_BASIC_INFORMATION *m, unsigned char *buf) {
+    return m->State == MEM_COMMIT && m->Type == MEM_PRIVATE && m->AllocationBase != (PVOID)buf && m->RegionSize <= SR_MAX_REGION &&
+           (m->Protect & PAGE_READWRITE) && !(m->Protect & (PAGE_GUARD | PAGE_NOACCESS));
+}
+
+// full = all (small) private memory, else only blocks that held rows before
+static void lone_scan(int full, int enabled) {
+    unsigned char *buf = (unsigned char *)VirtualAlloc(NULL, CHUNK + 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!buf) return;
+    int added = 0; DWORD t0 = GetTickCount();
+    MEMORY_BASIC_INFORMATION m;
+    if (full) {
+        uintptr_t a = 0x10000;
+        while (a < 0x7FFFFFFF0000ull && VirtualQuery((LPCVOID)a, &m, sizeof m)) {
+            uintptr_t st = (uintptr_t)m.BaseAddress, en = st + m.RegionSize;
+            if (lone_usable(&m, buf)) lone_region(buf, st, en, (uintptr_t)m.AllocationBase, enabled, &added);
+            a = en;
+        }
+    } else {
+        for (int h = 0; h < g_nsrhot; h++) {
+            uintptr_t a = g_srhot[h];
+            while (VirtualQuery((LPCVOID)a, &m, sizeof m) && (uintptr_t)m.AllocationBase == g_srhot[h]) {
+                uintptr_t st = (uintptr_t)m.BaseAddress, en = st + m.RegionSize;
+                if (lone_usable(&m, buf)) lone_region(buf, st, en, g_srhot[h], enabled, &added);
+                a = en;
+            }
+        }
+    }
+    VirtualFree(buf, 0, MEM_RELEASE);
+    if (added || full) sblog("Scout Run: %s scan, %d monster rank rows raised to %d%% (%d tracked, %lu ms)",
+                             full ? "full" : "quick", added, SR_VALUE, g_nlp, (unsigned long)(GetTickCount() - t0));
+}
+
+// keep tracked rows raised (or restore them); forget rows whose memory was reused
+static void lone_maintain(int enabled) {
+    int w = 0, dropped = 0;
+    for (int i = 0; i < g_nlp; i++) {
+        LonePatch *p = &g_lp[i];
+        int32_t cur[4], orig[4];
+        for (int k = 0; k < 4; k++) orig[k] = ENC(p->orig[k]);
+        if (!rd(p->addr, cur, 16) || cur[0] != orig[0] || cur[1] != orig[1] ||
+            (cur[2] != orig[2] && cur[2] != SR_VALUE) || (cur[3] != orig[3] && cur[3] != SR_VALUE)) { dropped++; continue; }
+        int32_t want2 = enabled ? SR_VALUE : orig[2], want3 = enabled ? SR_VALUE : orig[3];
+        if (cur[2] != want2) wr32(p->addr + 8, want2);
+        if (cur[3] != want3) wr32(p->addr + 12, want3);
+        if (enabled) g_lp[w++] = *p;
+    }
+    if (!enabled) { if (g_nlp) sblog("Scout Run: restored %d monster rank rows", g_nlp); g_nlp = 0; return; }
+    g_nlp = w;
+    if (dropped) sblog("Scout Run: %d monster rank rows gone (monster despawned)", dropped);
+}
+
 static DWORD WINAPI worker(LPVOID unused) {
     (void)unused;
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-    sblog("ScoutBoostNative started (v1.0.4)");
+    sblog("ScoutBoostNative started (v1.0.5)");
     DWORD lastScan = 0; int prevEnabled = -1; int32_t prevValue = 0;
+    int prevSR = 0; unsigned srTick = 0;
     for (;;) {
         int enabled; int32_t value;
         read_ini(&enabled, &value);
@@ -357,7 +466,14 @@ static DWORD WINAPI worker(LPVOID unused) {
         } else if (!enabled) {
             lastScan = 0;
         }
-        Sleep(2000);
+        // Scout Run: per-monster rank rows
+        int sr = in_scout_run();
+        if (sr != prevSR) { sblog("Scout Run %s", sr ? "entered" : "left"); prevSR = sr; srTick = 0; if (!sr) { lone_maintain(0); g_nsrhot = 0; } }
+        if (sr && g_nranks) {
+            lone_maintain(enabled);
+            if (enabled) { lone_scan(srTick % 6 == 0, 1); srTick++; }
+        }
+        Sleep(sr ? 1000 : 2000);
     }
     return 0;
 }

@@ -1,4 +1,4 @@
-SCOUTBOOST  v1.0.4
+SCOUTBOOST  v1.0.5
 for DRAGON QUEST MONSTERS: The Withered World (PC / Steam)
 
 Every enemy that can be scouted becomes a guaranteed (100%) scout in battle.
@@ -39,6 +39,8 @@ NOTES
 - Pairs well with Enemy HP Display (shows exact enemy HP), but works on its own.
 
 CHANGES
+  1.0.5  Scout Run now really 100%: the game reads a per-monster copy of the base chance, which is
+         raised to 100% while you're in a Scout Run (the circle turns pink).
   1.0.4  Scout Run (DLC) support: its per-rank scout values (normal and VIP card) are raised too.
   1.0.3  F4 now shows the new state on screen. Fixed a crash when reloading mods with Ctrl+R.
 
