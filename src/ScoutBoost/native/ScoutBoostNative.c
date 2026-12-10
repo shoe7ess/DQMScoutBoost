@@ -438,10 +438,61 @@ static void lone_maintain(int enabled) {
     if (dropped) sblog("Scout Run: %d monster rank rows gone (monster despawned)", dropped);
 }
 
+// ---- v1.0.6: item freeze -------------------------------------------------------------------------
+// The game's "remove items from the bag" routine loads the stack count, subtracts the amount used
+// and stores it back:  mov r8d,[r10+20] / xor eax,eax / sub r8d,edi / cmp r9,1D2 ...
+// Unlimited Scout Run snacks: while a Scout Run is active AND ue4ss\ScoutBoost_itemfreeze.txt says 1,
+// the 3-byte "sub r8d,edi" is replaced with a NOP, so using a snack writes back the same count.
+// The original bytes are put back as soon as the Scout Run ends or the option is turned off,
+// so items outside the Scout Run are never affected.
+// Located by byte pattern; if it is not found exactly once (game update), nothing is patched.
+static const unsigned char IF_AOB[12] = {0x45,0x8B,0x42,0x20,0x33,0xC0,0x44,0x2B,0xC7,0x49,0x81,0xF9};
+static const unsigned char IF_ORIG[3] = {0x44,0x2B,0xC7};
+static const unsigned char IF_NOP[3]  = {0x0F,0x1F,0x00};
+static unsigned char *g_ifAddr = NULL; static int g_ifState = 0, g_ifSearched = 0;
+
+static int item_freeze_wanted(void) {
+    wchar_t path[MAX_PATH]; _snwprintf(path, MAX_PATH, L"%lsScoutBoost_itemfreeze.txt", g_dir);
+    FILE *f = _wfopen(path, L"r"); if (!f) return 0;
+    int c = fgetc(f); fclose(f);
+    return c == '1';
+}
+static void item_freeze_find(void) {
+    g_ifSearched = 1;
+    unsigned char *base = (unsigned char *)GetModuleHandleW(NULL);
+    IMAGE_DOS_HEADER *dos = (IMAGE_DOS_HEADER *)base;
+    IMAGE_NT_HEADERS64 *nt = (IMAGE_NT_HEADERS64 *)(base + dos->e_lfanew);
+    IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
+    int hits = 0; unsigned char *hit = NULL;
+    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++, s++) {
+        if (!(s->Characteristics & IMAGE_SCN_MEM_EXECUTE)) continue;
+        unsigned char *p = base + s->VirtualAddress;
+        size_t n = s->Misc.VirtualSize;
+        if (n < sizeof IF_AOB) continue;
+        for (size_t k = 0; k <= n - sizeof IF_AOB; k++)
+            if (p[k] == 0x45 && !memcmp(p + k, IF_AOB, sizeof IF_AOB)) { hits++; hit = p + k; }
+    }
+    if (hits == 1) { g_ifAddr = hit + 6; sblog("item freeze: found item-use code at exe+%llX", (unsigned long long)(g_ifAddr - base)); }
+    else sblog("item freeze: code pattern found %d times (need exactly 1) - item freeze unavailable", hits);
+}
+static void item_freeze_set(int on) {
+    if (!g_ifAddr) return;
+    const unsigned char *want = on ? IF_NOP : IF_ORIG, *have = on ? IF_ORIG : IF_NOP;
+    if (!memcmp(g_ifAddr, want, 3)) { g_ifState = on; return; }
+    if (memcmp(g_ifAddr, have, 3)) { sblog("item freeze: unexpected bytes at patch site, leaving it alone"); g_ifAddr = NULL; return; }
+    DWORD old;
+    if (!VirtualProtect(g_ifAddr, 3, PAGE_EXECUTE_READWRITE, &old)) { sblog("item freeze: VirtualProtect failed (%lu)", GetLastError()); return; }
+    memcpy(g_ifAddr, want, 3);
+    VirtualProtect(g_ifAddr, 3, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), g_ifAddr, 3);
+    g_ifState = on;
+    sblog("unlimited snacks %s", on ? "ACTIVE (Scout Run: items are not used up)" : "inactive (original code restored)");
+}
+
 static DWORD WINAPI worker(LPVOID unused) {
     (void)unused;
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-    sblog("ScoutBoostNative started (v1.0.5)");
+    sblog("ScoutBoostNative started (v1.0.6)");
     DWORD lastScan = 0; int prevEnabled = -1; int32_t prevValue = 0;
     int prevSR = 0; unsigned srTick = 0;
     for (;;) {
@@ -473,7 +524,11 @@ static DWORD WINAPI worker(LPVOID unused) {
             lone_maintain(enabled);
             if (enabled) { lone_scan(srTick % 6 == 0, 1); srTick++; }
         }
-        Sleep(sr ? 1000 : 2000);
+        // v1.0.6: unlimited snacks, only inside the Scout Run (own toggle, independent of the scout boost)
+        int ifw = sr && item_freeze_wanted();
+        if (ifw && !g_ifSearched) item_freeze_find();
+        if (ifw != g_ifState) item_freeze_set(ifw);
+        Sleep(sr ? 1000 : 500);
     }
     return 0;
 }

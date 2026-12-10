@@ -1,10 +1,11 @@
-SCOUTBOOST  v1.0.5
+SCOUTBOOST  v1.0.6
 for DRAGON QUEST MONSTERS: The Withered World (PC / Steam)
 
 Every enemy that can be scouted becomes a guaranteed (100%) scout in battle.
 Enemies the game never lets you scout (arena, story/event fights, some bosses) are unchanged.
 Also works in the Scout Run (DLC, normal and VIP card), which uses its own per-rank scout values.
-Toggle it on/off in game with F4.
+Unlimited Scouty Snacks during the Scout Run.
+Toggle the scout boost on/off in game with F4.
 
 REQUIREMENTS
 - UE4SS experimental build v4.0.0-29 (Dec 3, 2026) or newer
@@ -25,6 +26,7 @@ KEYS / SETTINGS
       shows "Scout Boost: ON (100%)" / "Scout Boost: OFF" in the top-left corner for 3 seconds
       (set SHOW_TEXT = false at the top of Scripts\main.lua to turn the text off)
   ue4ss\ScoutBoost.ini   enabled=1, value=1000 (scout value applied; normal enemies use 8-50)
+  UNLIMITED_SNACKS = true  (top of Scripts\main.lua) set to false to turn unlimited snacks off
 
 HOW IT WORKS
 The game keeps a native copy of its enemy table where each enemy's scout factor sits next to
@@ -38,7 +40,14 @@ NOTES
 - Some antivirus tools flag unknown DLLs that edit a game's memory. The full source is included.
 - Pairs well with Enemy HP Display (shows exact enemy HP), but works on its own.
 
+UNLIMITED SNACKS (Scout Run)
+While a Scout Run is active, using a snack doesn't lower its count. The helper changes one
+instruction in the game's "use item" code when you enter a Scout Run and puts it back when you
+leave, so items work normally everywhere else. Inside the Scout Run, any item you use is kept.
+If a game update changes that code, the feature switches itself off (noted in the log).
+
 CHANGES
+  1.0.6  Unlimited Scouty Snacks during the Scout Run (always on; UNLIMITED_SNACKS in main.lua).
   1.0.5  Scout Run now really 100%: the game reads a per-monster copy of the base chance, which is
          raised to 100% while you're in a Scout Run (the circle turns pink).
   1.0.4  Scout Run (DLC) support: its per-rank scout values (normal and VIP card) are raised too.

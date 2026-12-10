@@ -1,4 +1,4 @@
--- ScoutBoost v1.0.5 for DRAGON QUEST MONSTERS: The Withered World (PC / Steam)
+-- ScoutBoost v1.0.6 for DRAGON QUEST MONSTERS: The Withered World (PC / Steam)
 -- Makes every scoutable enemy a guaranteed (100%) scout in battle.
 --
 -- How it works: the game copies its enemy table (DT_BattleEnemy) into native memory, where each
@@ -11,6 +11,8 @@
 -- v1.0.5: the Scout Run reads a per-monster copy of those values. While a Scout Run is active (the
 -- game's Safari field mode exists), ue4ss\ScoutBoost_scoutrun.txt says 1 and the helper raises those
 -- copies to 100%.
+-- v1.0.6: unlimited Scouty Snacks in the Scout Run (UNLIMITED_SNACKS below). Items are only kept
+--         while a Scout Run is active; everywhere else items work normally.
 --
 -- Key: F4 toggles the boost on/off (original values are restored when off).
 --      The new state is shown in the top-left corner for 3 seconds (SHOW_TEXT below).
@@ -19,6 +21,7 @@
 local CONFIG = {
     VALUE = 1000,          -- scout_factor to apply. Normal values are 8-50; 1000 gave a 100% scout in testing.
     TOGGLE_KEY = Key.F4,
+    UNLIMITED_SNACKS = true,    -- Scout Run only: using a snack does not lower the count
     SHOW_TEXT = true,      -- show "Scout Boost: ON/OFF" in the top-left corner when toggled
 }
 
@@ -26,6 +29,7 @@ local DT_PATH   = "/Game/DataTable/Parameter/Battle/Enemy/DT_BattleEnemy.DT_Batt
 local DT_RANKS  = "/Game/DataTable/Parameter/DLC/DT_DLCMonsterRankScout.DT_DLCMonsterRankScout"
 local RANKS_FILE = "ue4ss/ScoutBoost_ranks.txt"
 local SCOUTRUN_FILE = "ue4ss/ScoutBoost_scoutrun.txt"
+local FREEZE_FILE = "ue4ss/ScoutBoost_itemfreeze.txt"
 -- Files live in the ue4ss folder, NOT in this mod folder (writing inside a mod folder can trigger
 -- UE4SS auto-reload mid-run, which crashes this game).
 local ROWS_FILE = "ue4ss/ScoutBoost_rows.txt"
@@ -250,4 +254,11 @@ RegisterKeyBind(CONFIG.TOGGLE_KEY, function()
     showOsd(enabled and "Scout Boost: ON (100%)" or "Scout Boost: OFF")
 end)
 
-log(string.format("loaded. Scout boost is %s (value %d). F4 toggles.", enabled and "ON" or "OFF", value))
+-- v1.0.6: tell the helper whether unlimited Scout Run snacks are wanted
+do
+    local f = io.open(FREEZE_FILE, "w")
+    if f then f:write(CONFIG.UNLIMITED_SNACKS and "1" or "0"); f:close() else log("could not write " .. FREEZE_FILE) end
+end
+
+log(string.format("loaded. Scout boost is %s (value %d). F4 toggles. Unlimited Scout Run snacks %s.",
+    enabled and "ON" or "OFF", value, CONFIG.UNLIMITED_SNACKS and "ON" or "OFF"))

@@ -35,6 +35,13 @@ scoutable enemy a guaranteed (100%) scout.
   `FieldProcess_Safari` (or `SafariRankedEffect`) instance exists; only then does the DLL search
   small private memory blocks for those exact rows and set both values to 100. Blocks that held
   rows are re-read every second, with a full sweep about every 6 s, so new spawns are caught quickly.
+- v1.0.6, unlimited Scout Run snacks: the game's "remove items" routine
+  (`exe+587E4A0` in the current build) finds the bag entry (`[node+1C]` = item id, `[node+20]` = count)
+  and does `mov r8d,[r10+20] / xor eax,eax / sub r8d,edi / cmp r9,1D2`. The DLL finds that by the
+  byte pattern `45 8B 42 20 33 C0 44 2B C7 49 81 F9` in the exe's code sections (exactly one match
+  required) and, only while `ScoutBoost_scoutrun.txt` = 1 and `ScoutBoost_itemfreeze.txt` = 1
+  (written from `UNLIMITED_SNACKS`), replaces the 3-byte `sub r8d,edi` with a 3-byte NOP
+  (`0F 1F 00`). The original bytes are restored when the Scout Run ends.
 - The DLL pins itself (`GetModuleHandleEx` with `GET_MODULE_HANDLE_EX_FLAG_PIN`): UE4SS closes the
   Lua state on Ctrl+R and Lua would otherwise unload the DLL under its running thread (crash).
 - All file paths use wide (Unicode) APIs: the default install folder is

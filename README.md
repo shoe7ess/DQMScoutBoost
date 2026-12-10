@@ -2,6 +2,8 @@
 
 Makes every scoutable enemy a guaranteed (100%) scout, in normal battles and in the **Scout Run** (DLC, normal and VIP card). Enemies the game never lets you scout are unchanged. Toggle it on/off in game; original values are restored when off.
 
+Also gives you **unlimited Scouty Snacks** during the Scout Run. Items work normally everywhere else.
+
 ## Requirements
 - [UE4SS experimental v4.0.0-29 or newer](https://github.com/UE4SS-RE/RE-UE4SS/releases/tag/experimental-latest)
 
@@ -15,7 +17,7 @@ Makes every scoutable enemy a guaranteed (100%) scout, in normal battles and in 
 |---|---|
 | F4 | Toggle the boost on / off (the new state shows in the top-left corner for 3 seconds) |
 
-Settings: `ue4ss\ScoutBoost.ini` (`enabled=1`, `value=1000`).
+Settings: `ue4ss\ScoutBoost.ini` (`enabled=1`, `value=1000`). Unlimited snacks: `UNLIMITED_SNACKS = true` at the top of `Scripts\main.lua` (set to `false` to turn it off).
 
 ## Source
 `src/` contains the Lua script and the native helper DLL with its C source. `src/README.md` explains how it works and how to build the DLL:
