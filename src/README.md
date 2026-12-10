@@ -21,6 +21,16 @@ scoutable enemy a guaranteed (100%) scout.
   for those groups, patches them only where a memory allocation holds a large cluster of matches
   (the real table), re-checks every value before writing, keeps patches applied, and restores
   the originals when disabled (F4 / `enabled=0`).
+- Scout Run (DLC "Safari Park", v1.0.4): it doesn't use `scout_factor`. Its scout values come from
+  `/Game/DataTable/Parameter/DLC/DT_DLCMonsterRankScout` (row struct
+  `DLCMonsterRankScoutParameterRawData`): per monster rank, `safari_park_normal_scout_value` and
+  `safari_park_vip_scout_value` (5-20). The script exports each rank's four ints
+  (`mog_dungeon_getting_up_value, mog_dungeon_scout_value, normal, vip`) to
+  `ue4ss/ScoutBoost_ranks.txt`; the DLL finds them in memory in any order (the native layout may
+  differ), requires most ranks in one allocation with the same layout, and raises the two Scout
+  Run values to the configured value.
+- The DLL pins itself (`GetModuleHandleEx` with `GET_MODULE_HANDLE_EX_FLAG_PIN`): UE4SS closes the
+  Lua state on Ctrl+R and Lua would otherwise unload the DLL under its running thread (crash).
 - All file paths use wide (Unicode) APIs: the default install folder is
   `DRAGON QUEST MONSTERS ４` with a full-width digit.
 

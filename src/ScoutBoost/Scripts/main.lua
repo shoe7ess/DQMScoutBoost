@@ -1,4 +1,4 @@
--- ScoutBoost v1.0.3 for DRAGON QUEST MONSTERS: The Withered World (PC / Steam)
+-- ScoutBoost v1.0.4 for DRAGON QUEST MONSTERS: The Withered World (PC / Steam)
 -- Makes every scoutable enemy a guaranteed (100%) scout in battle.
 --
 -- How it works: the game copies its enemy table (DT_BattleEnemy) into native memory, where each
@@ -6,6 +6,8 @@
 -- (scout, get-up, HP, MP) groups from the game's own table to ue4ss\ScoutBoost_rows.txt and loads
 -- native\ScoutBoostNative.dll, which finds the groups in memory and raises scout_factor.
 -- Enemies that can't be scouted (scout_factor 0: arena, story/event fights, some bosses) are left alone.
+-- v1.0.4: also the Scout Run (DLC). It uses its own per-rank scout values (DT_DLCMonsterRankScout,
+-- normal and VIP card), which are exported to ue4ss\ScoutBoost_ranks.txt and raised the same way.
 --
 -- Key: F4 toggles the boost on/off (original values are restored when off).
 --      The new state is shown in the top-left corner for 3 seconds (SHOW_TEXT below).
@@ -18,6 +20,8 @@ local CONFIG = {
 }
 
 local DT_PATH   = "/Game/DataTable/Parameter/Battle/Enemy/DT_BattleEnemy.DT_BattleEnemy"
+local DT_RANKS  = "/Game/DataTable/Parameter/DLC/DT_DLCMonsterRankScout.DT_DLCMonsterRankScout"
+local RANKS_FILE = "ue4ss/ScoutBoost_ranks.txt"
 -- Files live in the ue4ss folder, NOT in this mod folder (writing inside a mod folder can trigger
 -- UE4SS auto-reload mid-run, which crashes this game).
 local ROWS_FILE = "ue4ss/ScoutBoost_rows.txt"
@@ -81,10 +85,41 @@ local function exportRows()
     return true
 end
 
+-- Scout Run rank table: "getup scout normal vip" per rank
+local function exportRanks()
+    local dt = StaticFindObject(DT_RANKS)
+    if not (dt and dt:IsValid()) then pcall(function() dt = LoadAsset(DT_RANKS) end) end
+    if not (dt and dt:IsValid()) then return false end
+    local lines, suspicious = {}, false
+    dt:ForEachRow(function(rn, row)
+        local n, v = tonumber(row.safari_park_normal_scout_value) or 0, tonumber(row.safari_park_vip_scout_value) or 0
+        if n > 200 or v > 200 then suspicious = true end
+        lines[#lines + 1] = string.format("%d %d %d %d", tonumber(row.mog_dungeon_getting_up_value) or 0,
+            tonumber(row.mog_dungeon_scout_value) or 0, n, v)
+    end)
+    if suspicious then log("Scout Run table already looks modified; restart the game so original values can be read"); return true end
+    if #lines == 0 then return false end
+    local text = table.concat(lines, "\n") .. "\n"
+    local old = ""
+    local f = io.open(RANKS_FILE, "r"); if f then old = f:read("*a") or ""; f:close() end
+    if old ~= text then
+        f = io.open(RANKS_FILE, "w"); if f then f:write(text); f:close() end
+        log(string.format("exported %d Scout Run ranks", #lines))
+    end
+    return true
+end
+
 -- export once the engine is ready (retry until the table can be read)
+local ranksDone = false
 local function tryExport()
+    if not ranksDone then local okR, resR = pcall(exportRanks); ranksDone = okR and resR end
     local ok, res = pcall(exportRows)
-    if ok and res then return end
+    if ok and res and ranksDone then return end
+    if ok and res and not ranksDone then
+        -- enemy table done; keep trying for the rank table a little longer (DLC data may load later)
+        ExecuteInGameThreadWithDelay(15000, function() if not ranksDone then local o, r = pcall(exportRanks); ranksDone = o and r end end)
+        return
+    end
     ExecuteInGameThreadWithDelay(5000, tryExport)
 end
 ExecuteInGameThreadWithDelay(3000, tryExport)

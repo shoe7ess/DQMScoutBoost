@@ -16,6 +16,12 @@
 // Files (all in the ue4ss folder):
 //   ScoutBoost.ini          enabled=1 / value=1000   (written by the Lua mod, re-read every 2 s)
 //   ScoutBoost_rows.txt     "scout getup hp mp" per line
+//   ScoutBoost_ranks.txt    Scout Run (DLC "Safari Park") rank table: "getup scout normal vip" per rank
+//
+// v1.0.4: Scout Run support. The Scout Run DLC doesn't use the enemies' scout_factor; it uses a
+// per-rank table (DT_DLCMonsterRankScout: safari_park_normal_scout_value / _vip_scout_value, 5-20).
+// Its native copy is found the same way: each rank's four numbers next to each other (any order),
+// many ranks in one memory block with the same layout. The two Scout Run values are raised.
 //   ScoutBoost_native.log   what this DLL did
 
 #include <windows.h>
@@ -40,6 +46,13 @@ static int g_nsigs;
 static int32_t g_maxScout;
 static Patch *g_patches; static int g_npatch, g_cappatch;
 static FILETIME g_rowsTime;
+
+// ---- Scout Run rank table ----
+typedef struct { int32_t v[4]; int32_t sorted[4]; } Rank;          // v = getup, scout, normal, vip
+typedef struct { uintptr_t addr; int32_t orig[4]; int mask; } RankPatch;   // orig encoded; mask = positions raised
+static Rank g_ranks[32]; static int g_nranks;
+static FILETIME g_ranksTime;
+static RankPatch g_rp[64]; static int g_nrp;
 
 static void sblog(const char *fmt, ...) {
     wchar_t path[MAX_PATH]; _snwprintf(path, MAX_PATH, L"%lsScoutBoost_native.log", g_dir);
@@ -92,6 +105,51 @@ static int load_rows(void) {
     return g_nsigs;
 }
 
+
+static void sort4(const int32_t *in, int32_t *out) {
+    memcpy(out, in, 16);
+    for (int i = 0; i < 4; i++) for (int j = i + 1; j < 4; j++) if (out[j] < out[i]) { int32_t t = out[i]; out[i] = out[j]; out[j] = t; }
+}
+
+static int load_ranks(void) {
+    wchar_t path[MAX_PATH]; _snwprintf(path, MAX_PATH, L"%lsScoutBoost_ranks.txt", g_dir);
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    if (!GetFileAttributesExW(path, GetFileExInfoStandard, &a)) return 0;
+    if (g_nranks && !memcmp(&a.ftLastWriteTime, &g_ranksTime, sizeof g_ranksTime)) return g_nranks;
+    FILE *f = _wfopen(path, L"r"); if (!f) return 0;
+    g_nranks = 0;
+    int32_t v[4];
+    while (g_nranks < 32 && fscanf(f, "%d %d %d %d", &v[0], &v[1], &v[2], &v[3]) == 4) {
+        // the raised values must be tellable apart from the other two
+        if (v[2] == v[0] || v[2] == v[1] || v[3] == v[0] || v[3] == v[1] || v[2] <= 0 || v[3] <= 0) continue;
+        memcpy(g_ranks[g_nranks].v, v, 16); sort4(v, g_ranks[g_nranks].sorted); g_nranks++;
+    }
+    fclose(f);
+    g_ranksTime = a.ftLastWriteTime;
+    sblog("loaded %d Scout Run rank rows", g_nranks);
+    return g_nranks;
+}
+
+// which rank (if any) these 4 ints are, in any order; *mask = positions holding the Scout Run values
+static int rank_match(const int32_t *w, int *mask) {
+    int32_t s4[4]; sort4(w, s4);
+    for (int r = 0; r < g_nranks; r++) {
+        if (memcmp(s4, g_ranks[r].sorted, 16)) continue;
+        int m = 0;
+        for (int j = 0; j < 4; j++) if (w[j] == g_ranks[r].v[2] || w[j] == g_ranks[r].v[3]) m |= 1 << j;
+        int bits = (m & 1) + ((m >> 1) & 1) + ((m >> 2) & 1) + ((m >> 3) & 1);
+        int want = g_ranks[r].v[2] == g_ranks[r].v[3] ? 2 : 2;
+        if (bits != want) continue;
+        *mask = m; return r;
+    }
+    return -1;
+}
+
+static int rp_known(uintptr_t a) {
+    for (int i = 0; i < g_nrp; i++) if (g_rp[i].addr == a) return 1;
+    return 0;
+}
+
 static void read_ini(int *enabled, int32_t *value) {
     wchar_t path[MAX_PATH]; _snwprintf(path, MAX_PATH, L"%lsScoutBoost.ini", g_dir);
     *enabled = 1; *value = 1000;
@@ -129,10 +187,12 @@ static void add_patch(uintptr_t a, const int32_t *v) {   // v = real values
 }
 
 typedef struct { uintptr_t addr; uintptr_t base; int32_t v[4]; } Hit;
+typedef struct { uintptr_t addr; uintptr_t base; int32_t v[4]; int rank, mask; } RHit;
 
 // full memory scan; patches clusters of matches. returns number of new patches.
 static int full_scan(int32_t value) {
     Hit *hits = NULL; int nh = 0, ch = 0;
+    RHit *rhits = NULL; int nrh = 0, crh = 0;
     // scan buffer in its own VirtualAlloc region, which the scan skips
     unsigned char *buf = (unsigned char *)VirtualAlloc(NULL, CHUNK + 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!buf) return 0;
@@ -149,6 +209,15 @@ static int full_scan(int32_t value) {
                 SIZE_T lim = n - 16 < CHUNK ? n - 16 : CHUNK - 4;
                 for (SIZE_T i = 0; i <= lim; i += 4) {
                     int32_t *v = (int32_t *)(buf + i);
+                    if (g_nranks && (uint32_t)(v[0] - 1) < 200 && (uint32_t)(v[1] - 1) < 200 && (uint32_t)(v[2] - 1) < 200 && (uint32_t)(v[3] - 1) < 200) {
+                        int mask, r = rank_match(v, &mask);
+                        if (r >= 0) {
+                            if (nrh == crh) { crh = crh ? crh * 2 : 256; rhits = (RHit *)realloc(rhits, sizeof(RHit) * crh); }
+                            rhits[nrh].addr = p + i; rhits[nrh].base = (uintptr_t)mbi.AllocationBase; rhits[nrh].rank = r; rhits[nrh].mask = mask;
+                            for (int k = 0; k < 4; k++) rhits[nrh].v[k] = ENC(v[k]);
+                            nrh++;
+                        }
+                    }
                     if (v[0] <= 0 || v[0] > g_maxScout) continue;
                     if (!sig_has(v)) continue;
                     if (nh == ch) { ch = ch ? ch * 2 : 2048; hits = (Hit *)realloc(hits, sizeof(Hit) * ch); }
@@ -183,9 +252,36 @@ static int full_scan(int32_t value) {
             for (int j = i; j < nh; j++) if (hits[j].base == b) hits[j].base = 0;
         }
     }
-    sblog("scan: %d matches, %d table cluster(s), %d new rows patched to %d (%lu ms)",
-         nh, clusters, added, value, (unsigned long)(GetTickCount() - t0));
-    free(hits);
+    // Scout Run rank table: a block with most ranks present, all in the same layout (mask)
+    int radded = 0, rclusters = 0;
+    for (int i = 0; i < nrh; i++) {
+        if (!rhits[i].base) continue;
+        uintptr_t b = rhits[i].base; int mask = rhits[i].mask;
+        int seen = 0, cnt = 0;
+        for (int j = i; j < nrh; j++) if (rhits[j].base == b && rhits[j].mask == mask) { seen |= 1 << rhits[j].rank; cnt++; }
+        int distinct = 0; for (int r = 0; r < g_nranks; r++) if (seen & (1 << r)) distinct++;
+        if (distinct >= (g_nranks > 6 ? g_nranks - 2 : g_nranks) && cnt <= g_nranks * 4) {
+            rclusters++;
+            for (int j = i; j < nrh; j++) if (rhits[j].base == b && rhits[j].mask == mask) {
+                if (rp_known(rhits[j].addr) || g_nrp >= 64) continue;
+                int32_t real[4], chk[4];
+                for (int k = 0; k < 4; k++) real[k] = ENC(rhits[j].v[k]);
+                if (!rd(rhits[j].addr, chk, 16) || memcmp(chk, real, 16)) continue;
+                int ok = 1;
+                for (int k = 0; k < 4; k++) if ((mask >> k) & 1) ok &= wr32(rhits[j].addr + 4 * k, value);
+                if (!ok) continue;
+                RankPatch *rp = &g_rp[g_nrp++];
+                rp->addr = rhits[j].addr; rp->mask = mask;
+                for (int k = 0; k < 4; k++) rp->orig[k] = ENC(real[k]);
+                radded++;
+            }
+        }
+        for (int j = i; j < nrh; j++) if (rhits[j].base == b && rhits[j].mask == mask) rhits[j].base = 0;
+    }
+    sblog("scan: %d matches, %d table cluster(s), %d new rows patched to %d; Scout Run: %d rank matches, %d table(s), %d ranks patched (%lu ms)",
+         nh, clusters, added, value, nrh, rclusters, radded, (unsigned long)(GetTickCount() - t0));
+    free(hits); free(rhits);
+    added += radded;
     return added;
 }
 
@@ -208,10 +304,36 @@ static int maintain(int enabled, int32_t value) {   // returns rows dropped
     return dropped;
 }
 
+
+// keep Scout Run ranks raised (or restore them); returns ranks whose memory was reused
+static int maintain_ranks(int enabled, int32_t value) {
+    int w = 0, fixed = 0, dropped = 0;
+    for (int i = 0; i < g_nrp; i++) {
+        RankPatch *p = &g_rp[i];
+        int32_t cur[4], orig[4];
+        for (int k = 0; k < 4; k++) orig[k] = ENC(p->orig[k]);
+        int ok = rd(p->addr, cur, 16);
+        for (int k = 0; ok && k < 4; k++) {
+            if ((p->mask >> k) & 1) { if (cur[k] != orig[k] && cur[k] != value) ok = 0; }
+            else if (cur[k] != orig[k]) ok = 0;
+        }
+        if (!ok) { dropped++; continue; }
+        for (int k = 0; k < 4; k++) if ((p->mask >> k) & 1) {
+            int32_t want = enabled ? value : orig[k];
+            if (cur[k] != want && wr32(p->addr + 4 * k, want)) fixed++;
+        }
+        if (enabled) g_rp[w++] = *p;
+    }
+    if (!enabled) { if (g_nrp) sblog("disabled: restored %d Scout Run ranks", g_nrp); g_nrp = 0; return dropped; }
+    g_nrp = w;
+    if (dropped) sblog("Scout Run: dropped %d ranks (memory reused)", dropped);
+    return dropped;
+}
+
 static DWORD WINAPI worker(LPVOID unused) {
     (void)unused;
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-    sblog("ScoutBoostNative started (v1.0.3)");
+    sblog("ScoutBoostNative started (v1.0.4)");
     DWORD lastScan = 0; int prevEnabled = -1; int32_t prevValue = 0;
     for (;;) {
         int enabled; int32_t value;
@@ -220,14 +342,17 @@ static DWORD WINAPI worker(LPVOID unused) {
             sblog("settings: enabled=%d value=%d", enabled, (int)value);
             if (enabled && prevEnabled == 1 && value != prevValue) {
                 // value changed: restore originals, then re-apply with the new value
-                maintain(0, prevValue); lastScan = 0;
+                maintain(0, prevValue); maintain_ranks(0, prevValue); lastScan = 0;
             }
             prevEnabled = enabled; prevValue = value;
         }
         if (maintain(enabled, value) > 0) lastScan = 0;   // table moved (e.g. save reloaded): rescan now
+        if (maintain_ranks(enabled, value) > 0) lastScan = 0;
+        if (enabled) load_ranks();
         if (enabled && load_rows() > 0) {
             DWORD now = GetTickCount();
-            DWORD interval = g_npatch ? 600000 : 5000;   // 5 s until found, then a slow 10-min safety rescan
+            // 5 s until found, then a slow 10-min safety rescan; 60 s while the Scout Run table is still missing
+            DWORD interval = !g_npatch ? 5000 : (g_nranks && !g_nrp ? 60000 : 600000);
             if (!lastScan || now - lastScan >= interval) { full_scan(value); lastScan = GetTickCount(); }
         } else if (!enabled) {
             lastScan = 0;

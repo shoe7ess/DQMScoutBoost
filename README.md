@@ -1,6 +1,6 @@
 # DRAGON QUEST MONSTERS: The Withered World -  100% Capture Rate
 
-Makes every scoutable enemy a guaranteed (100%) scout. Enemies the game never lets you scout are unchanged. Toggle it on/off in game; original values are restored when off.
+Makes every scoutable enemy a guaranteed (100%) scout, in normal battles and in the **Scout Run** (DLC, normal and VIP card). Enemies the game never lets you scout are unchanged. Toggle it on/off in game; original values are restored when off.
 
 ## Requirements
 - [UE4SS experimental v4.0.0-29 or newer](https://github.com/UE4SS-RE/RE-UE4SS/releases/tag/experimental-latest)
